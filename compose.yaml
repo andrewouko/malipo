@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: malipo, POSTGRES_PASSWORD: malipo, POSTGRES_DB: malipo }
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./docker/create-test-database.sql:/docker-entrypoint-initdb.d/test.sql:ro
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U malipo"], interval: 2s, retries: 20 }
+  api: &php
+    build: { context: docker, dockerfile: php.Dockerfile }
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /app
+    volumes: ["./laravel:/app"]
+    environment: { DB_HOST: db }
+    depends_on: { db: { condition: service_healthy } }
+    command: php artisan serve --host=0.0.0.0 --port=8000
+    ports: ["8000:8000"]
+  worker:
+    <<: *php
+    command: php artisan queue:work --tries=5 --backoff=5,30,120
+    ports: []
+volumes: { db: {} }
