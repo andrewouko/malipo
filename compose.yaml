@@ -1,8 +1,8 @@
 # Pinning the name keeps the network and volume names independent of the directory name
 name: malipo
 
-# Three containers: Postgres, the web API, and a queue worker running the same code.
-# Start everything: docker compose up -d. Run a command in one: docker compose exec api php artisan ...
+# Postgres, the API, a queue worker running the same code, and the React dev server; ngrok is optional (profile tunnel).
+# Start everything: docker compose up -d (add --profile tunnel for real callbacks). Run a command in one: docker compose exec api php artisan ...
 services:
   db:
     image: postgres:17-alpine # a ready-made image, nothing to build
@@ -24,16 +24,31 @@ services:
         GROUP_ID: "${GID:-1000}"
     working_dir: /app
     volumes: ["./laravel:/app"] # code is mounted, not copied: edits show up without a rebuild
-    environment: { DB_HOST: db } # other services are reached by name; everything else comes from laravel/.env
+    environment: { DB_HOST: db, PHP_CLI_SERVER_WORKERS: 4 } # other services are reached by name; everything else comes from laravel/.env. Workers: see below
     depends_on: { db: { condition: service_healthy } } # wait for the healthcheck, not just for the container to start
     command: php artisan serve --host=0.0.0.0 --port=8000 # 0.0.0.0 so it's reachable from outside the container
     ports: ["8000:8000"] # host:container
     restart: unless-stopped # the API is a long-running service, so restart it if it crashes
 
+  # PHP_CLI_SERVER_WORKERS (on api): `artisan serve` handles one request at a time. A status page holds an SSE connection
+  # open, which would block every other request, Safaricom's callback included. Four server processes fix that in dev;
+  # production would use PHP-FPM or Octane behind nginx. The worker ignores the setting.
+
   worker:
     <<: *php # everything from api...
     command: php artisan queue:work --tries=5 --backoff=5,30,120 # ...but runs queued jobs; restart it after changing job code
     ports: [] # ...and opens no port (a merge can't delete a key, so set it empty)
+
+  web:
+    image: node:22-alpine # a ready-made image: Node to run the Vite dev server for the React app
+    user: node # the image's own non-root user (UID 1000)
+    working_dir: /web
+    volumes: ["./web:/web"] # code mounted like the API's, so edits reload in the browser
+    command: sh -c "npm install --no-fund --no-audit && npm run dev" # install on first start, then serve
+    environment: { API_URL: "http://api:8000" } # where Vite proxies /api: the api service, over the compose network
+    ports: ["127.0.0.1:5173:5173"] # the page: http://localhost:5173
+    depends_on: { api: { condition: service_started } }
+    restart: unless-stopped
 
   ngrok:
     image: ngrok/ngrok:latest # a ready-made image, nothing to build
