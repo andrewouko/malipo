@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Payments\NoPublicUrl;
 use App\Payments\RequestPayment;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -19,6 +21,11 @@ class PayOrderController extends Controller
             $paymentRequest = $requestPayment->handle($order, $data['phone']);
         } catch (InvalidArgumentException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
+        } catch (NoPublicUrl|ConnectionException $e) {
+            // Our side can't take a payment right now (no tunnel, or a service unreachable): nothing was sent.
+            report($e);
+
+            return response()->json(['error' => 'Payments are unavailable right now. Try again in a moment.'], 503);
         } catch (RuntimeException $e) {
             report($e);
 

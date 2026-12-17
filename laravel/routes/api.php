@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PayOrderController;
 use App\Http\Controllers\StkCallbackController;
 use Illuminate\Support\Facades\Route;
@@ -8,3 +9,5 @@ Route::get('/health', fn () => ['ok' => true]); // for the web app's connection 
 
 Route::post('/mpesa/{token}/stk-callback', StkCallbackController::class);
 Route::post('/orders/{order}/pay', PayOrderController::class);
+Route::get('/orders/{order}', [OrderController::class, 'show']);
+Route::post('/orders/{order}/check', [OrderController::class, 'check']);
