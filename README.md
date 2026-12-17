@@ -113,15 +113,23 @@ These are the rules every backend follows. How each one is implemented is in the
 
 The contract between the page and any backend. The TypeScript types are in [`web/src/api.ts`](web/src/api.ts).
 
-| Method and path | Body | Success | Errors |
-| --- | --- | --- | --- |
-| `POST /api/orders` | `{"amount": 150}` (whole shillings, 1 to 250,000) | **201** Order | 422 invalid amount |
-| `GET /api/orders` | | **200** the latest 10 Orders, newest first | |
-| `GET /api/orders/{id}` | | **200** Order | 404 |
-| `POST /api/orders/{id}/pay` | `{"phone": "0712345678"}` (07..., +254... or 254...) | **202** `{"checkout_request_id", "status"}` | 422 bad phone or already paid; **503** no reachable callback address or a service down (nothing sent); 502 Safaricom refused |
-| `POST /api/orders/{id}/check` | | **200** Order + `"safaricom": "processing" \| "confirmed" \| "failed" \| null` | |
-| `GET /api/orders/{id}/events` | | `text/event-stream`: a `status` event (data: an Order) now and on every change; ends on a final state or after 2 minutes | |
-| `POST /api/mpesa/{token}/stk-callback` | Safaricom's callback | **200** `{"ResultCode":0,"ResultDesc":"Accepted"}` | 404 wrong token; 422 not a callback; 500 not saved (Safaricom retries) |
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `POST /api/orders` | `{"amount": 150}`: whole shillings, 1 to 250,000 | **201** an Order |
+| `GET /api/orders` | | **200** the latest 10 Orders, newest first |
+| `GET /api/orders/{id}` | | **200** an Order |
+| `POST /api/orders/{id}/pay` | `{"phone": "0712345678"}`: 07..., +254... or 254... | **202** `checkout_request_id` and `status` |
+| `POST /api/orders/{id}/check` | | **200** an Order, plus `safaricom`: `processing`, `confirmed`, `failed` or `null` |
+| `GET /api/orders/{id}/events` | | An event stream: a `status` event (an Order) now and on every change |
+| `POST /api/mpesa/{token}/stk-callback` | Safaricom's callback | **200** `{"ResultCode":0,"ResultDesc":"Accepted"}` |
+
+| Error | When |
+| --- | --- |
+| **404** | No such order; or a callback with the wrong token |
+| **422** | Invalid amount or phone, an order already paid, or a body that isn't a callback |
+| **502** | Safaricom refused the payment prompt |
+| **503** | No callback address Safaricom can reach, or a service is unreachable: nothing was sent |
+| **500** | A callback could not be saved; Safaricom retries it |
 
 An **Order**:
 
