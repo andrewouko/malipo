@@ -9,4 +9,6 @@ return [
     'callback_token' => env('MPESA_CALLBACK_TOKEN'),
     // The address Safaricom can reach: a tunnel to this machine while testing.
     'public_url' => env('MPESA_PUBLIC_URL'),
+    // How long one status stream (GET /api/orders/{id}/events) stays open before the browser reconnects.
+    'stream_seconds' => (int) env('MPESA_STREAM_SECONDS', 120),
 ];
