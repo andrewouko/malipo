@@ -9,15 +9,24 @@ Laravel 13, PostgreSQL 17, Docker Compose.
 
 ```bash
 cp laravel/.env.example laravel/.env      # then fill in the Daraja sandbox keys (see below)
-docker compose up -d
+cp .env.example .env                      # compose's settings: the ngrok authtoken
+docker compose up -d                      # Postgres, the API on http://localhost:8000, the queue worker
 docker compose exec api php artisan migrate
 docker compose exec api php artisan test
 ```
 
+Postgres is also published on `localhost:5432` (user and password `malipo`) for pgAdmin or psql.
+
 ## Testing callbacks for real
 
-Safaricom sends the payment result to a public HTTPS address, so a laptop needs a tunnel. `scripts/tunnel.sh` opens one
-with ngrok and points the app at it.
+Safaricom sends the payment result to a public HTTPS address, so a laptop needs a tunnel. The `ngrok` service in
+`compose.yaml` opens one to the API, and the app asks ngrok for the tunnel's address each time it starts a payment
+(`app/Payments/PublicUrl.php`), so no address is ever copied by hand.
+
+```text
+Safaricom ──HTTPS──▶ ngrok's servers ══ tunnel (opened outbound) ══▶ ngrok container ──▶ api:8000
+api ── GET ngrok:4040/api/tunnels ──▶ "https://<your-domain>.ngrok-free.dev"   (used as the callback base)
+```
 
 ### What you need
 
@@ -25,23 +34,27 @@ with ngrok and points the app at it.
   Put its consumer key and secret in `laravel/.env`, with the sandbox shortcode `174379` and its passkey.
 - `MPESA_CALLBACK_TOKEN` in `laravel/.env`: any long random string. Daraja does not sign callbacks, so this secret part of the
   callback path is what stops strangers posting fake payments. Generate one with `openssl rand -hex 16`.
-- An ngrok account (free) and its authtoken: `ngrok config add-authtoken <token>`.
+- An ngrok account (free). Put its authtoken in `.env` (next to `compose.yaml`) as `NGROK_AUTHTOKEN`.
+- Leave `MPESA_PUBLIC_URL` in `laravel/.env` empty. Set it only where the app has a real address (production).
 
 ### Steps
 
-1. Start the app: `docker compose up -d`
-2. Open the tunnel: `scripts/tunnel.sh`. It writes the public address into `laravel/.env` as `MPESA_PUBLIC_URL` and prints it.
-   Leave it running.
-3. In another terminal, send a prompt to the sandbox test number:
-   `docker compose exec api php artisan mpesa:pay 0708374149 1`
-4. Watch the callback arrive at [http://127.0.0.1:4040](http://127.0.0.1:4040) (ngrok's request inspector), then check the order:
+1. Start everything, tunnel included: `docker compose --profile tunnel up -d`
+2. Send a prompt: `docker compose exec api php artisan mpesa:pay 07XXXXXXXX 1` (KES 1). With your own number the prompt
+   appears on your phone; the sandbox test number `0708374149` has no phone behind it.
+3. Watch the callback arrive at [http://127.0.0.1:4040](http://127.0.0.1:4040) (ngrok's request inspector), then check the order:
    `docker compose exec db psql -U malipo -c "select reference, status from orders order by id desc limit 3;"`
 
-Press Ctrl+C to close the tunnel. Free ngrok accounts get a fixed `*.ngrok-free.dev` address; if yours changes, run the script
-again. To force an address, set it first: `NGROK_URL=https://your-name.ngrok-free.app scripts/tunnel.sh`.
+The receipt code in the `payment_requests` table matches the one in the M-Pesa SMS.
 
-**When the sandbox is slow:** Safaricom's sandbox sometimes takes minutes to call back, or never does. A missing callback is
-a real case the app has to handle, not a bug in the tunnel.
+**Real money:** the sandbox shortcode takes a real payment from a real number. Payments to it are commonly reported as
+reversed, but treat the KES 1 as spent.
+
+**When the sandbox is slow:** Safaricom's sandbox sometimes takes minutes to call back, and for the test number may never
+do so. A missing callback is a real case the app has to handle, not a bug in the tunnel.
+
+**Without the tunnel:** `docker compose up -d` leaves ngrok out. Starting a payment then fails before any prompt is sent
+("no public https tunnel"), on purpose: a push whose callback can't arrive would take money without recording it.
 
 ### Without Daraja keys
 

@@ -8,5 +8,5 @@ return [
     'passkey' => env('DARAJA_PASSKEY'),
     'callback_token' => env('MPESA_CALLBACK_TOKEN'),
     // The address Safaricom can reach: a tunnel to this machine while testing.
-    'public_url' => env('MPESA_PUBLIC_URL', env('APP_URL')),
+    'public_url' => env('MPESA_PUBLIC_URL'),
 ];

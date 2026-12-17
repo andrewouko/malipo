@@ -10,7 +10,7 @@ use InvalidArgumentException;
 /** Sends the "approve this payment" prompt to a phone, and remembers the request so its callback can be matched. */
 class RequestPayment
 {
-    public function __construct(private Daraja $daraja) {}
+    public function __construct(private Daraja $daraja, private PublicUrl $publicUrl) {}
 
     public function handle(Order $order, string $phone): PaymentRequest
     {
@@ -19,7 +19,7 @@ class RequestPayment
         }
         $phone = self::normalisePhone($phone);
 
-        $callbackUrl = rtrim((string) config('mpesa.public_url'), '/').'/api/mpesa/'.config('mpesa.callback_token').'/stk-callback';
+        $callbackUrl = $this->publicUrl->get().'/api/mpesa/'.config('mpesa.callback_token').'/stk-callback';
         $checkoutRequestId = $this->daraja->stkPush($phone, $order->amount, $order->reference, $callbackUrl);
 
         // Saved after Safaricom accepts, keyed by its ID. A callback that beats this insert finds no request

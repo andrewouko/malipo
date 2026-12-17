@@ -1,22 +1,47 @@
+# Pinning the name keeps the network and volume names independent of the directory name
+name: malipo
+
+# Three containers: Postgres, the web API, and a queue worker running the same code.
+# Start everything: docker compose up -d. Run a command in one: docker compose exec api php artisan ...
 services:
   db:
-    image: postgres:17-alpine
-    environment: { POSTGRES_USER: malipo, POSTGRES_PASSWORD: malipo, POSTGRES_DB: malipo }
+    image: postgres:17-alpine # a ready-made image, nothing to build
+    environment: { POSTGRES_USER: malipo, POSTGRES_PASSWORD: malipo, POSTGRES_DB: malipo } # local dev only
     volumes:
-      - db:/var/lib/postgresql/data
-      - ./docker/create-test-database.sql:/docker-entrypoint-initdb.d/test.sql:ro
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U malipo"], interval: 2s, retries: 20 }
-  api: &php
-    build: { context: docker, dockerfile: php.Dockerfile }
-    user: "${UID:-1000}:${GID:-1000}"
+      - db:/var/lib/postgresql/data # named volume: data survives `docker compose down`
+      - ./docker/create-test-database.sql:/docker-entrypoint-initdb.d/test.sql:ro # runs once, on an empty volume
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U malipo"], interval: 2s, retries: 20 } # "healthy" once Postgres accepts connections
+    restart: unless-stopped # Postgres is a long-running service, so restart it if it crashes
+    ports: ["127.0.0.1:5432:5432"] # so tools on this laptop (pgAdmin, psql) can reach Postgres; localhost only
+
+  api: &php # &php names this block so `worker` can reuse it
+    image: malipo-php # the name of the image built by this service, so `docker compose exec api ...` works
+    build: # build our own image from docker/php.Dockerfile
+      context: docker
+      dockerfile: php.Dockerfile
+      args:
+        USER_ID: "${UID:-1000}" # pass the host user/group IDs to the Dockerfile, so files created by the container are owned by the host user
+        GROUP_ID: "${GID:-1000}"
     working_dir: /app
-    volumes: ["./laravel:/app"]
-    environment: { DB_HOST: db }
-    depends_on: { db: { condition: service_healthy } }
-    command: php artisan serve --host=0.0.0.0 --port=8000
-    ports: ["8000:8000"]
+    volumes: ["./laravel:/app"] # code is mounted, not copied: edits show up without a rebuild
+    environment: { DB_HOST: db } # other services are reached by name; everything else comes from laravel/.env
+    depends_on: { db: { condition: service_healthy } } # wait for the healthcheck, not just for the container to start
+    command: php artisan serve --host=0.0.0.0 --port=8000 # 0.0.0.0 so it's reachable from outside the container
+    ports: ["8000:8000"] # host:container
+    restart: unless-stopped # the API is a long-running service, so restart it if it crashes
+
   worker:
-    <<: *php
-    command: php artisan queue:work --tries=5 --backoff=5,30,120
-    ports: []
-volumes: { db: {} }
+    <<: *php # everything from api...
+    command: php artisan queue:work --tries=5 --backoff=5,30,120 # ...but runs queued jobs; restart it after changing job code
+    ports: [] # ...and opens no port (a merge can't delete a key, so set it empty)
+
+  ngrok:
+    image: ngrok/ngrok:latest # a ready-made image, nothing to build
+    command: http api:8000 --log=stdout ${NGROK_URL:+--url=${NGROK_URL}} # forwards the API port to a public URL. Optionally uses NGROK_URL from .env to get a stable URL, otherwise uses the account's default domain
+    environment: { NGROK_AUTHTOKEN: "${NGROK_AUTHTOKEN:-}" } # set NGROK_AUTHTOKEN in .env to use your own ngrok account
+    ports: ["127.0.0.1:4040:4040"] # ngrok's web UI, for inspecting requests and finding the public URL, also so that not everyone on the network can reach it only localhost
+    profiles: ["tunnel"] # only run ngrok when `docker compose --profile tunnel up`
+    depends_on: { api: { condition: service_started } } # ngrok doesn't need the API to be healthy, just running
+    restart: unless-stopped # ngrok is a long-running service, so restart it if it crashes
+
+volumes: { db: {} } # declares the named volume used by db
