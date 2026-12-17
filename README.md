@@ -1,21 +1,73 @@
 # malipo
 
-Pay for an order with M-Pesa (Safaricom Daraja, STK push), and record each payment exactly once even when Safaricom
-sends the same callback twice.
+Pay for an order with M-Pesa (Safaricom Daraja, STK push), watch the status change live, and record each payment
+exactly once even when Safaricom sends the same callback twice, or never sends it.
 
-Laravel 13, PostgreSQL 17, Docker Compose.
+Laravel 13 (PHP 8.4), PostgreSQL 17, React 19 with TypeScript, TanStack Query and Tailwind, Docker Compose.
 
 ## Run it
 
 ```bash
 cp laravel/.env.example laravel/.env      # then fill in the Daraja sandbox keys (see below)
 cp .env.example .env                      # compose's settings: the ngrok authtoken
-docker compose up -d                      # Postgres, the API on http://localhost:8000, the queue worker
+docker compose up -d                      # Postgres, the API (:8000), the queue worker, the page (:5173)
 docker compose exec api php artisan migrate
-docker compose exec api php artisan test
+docker compose exec api php artisan test   # 38 tests
 ```
 
+Then open **http://localhost:5173**: create an order, enter a phone number, tap **Pay with M-Pesa**, and the status
+changes by itself when the payment completes. Real payments need the tunnel below.
+
 Postgres is also published on `localhost:5432` (user and password `malipo`) for pgAdmin or psql.
+
+## How it works
+
+```text
+Browser (React)                 api (Laravel)                       worker                 Safaricom
+  Create order ──────────────▶ POST /api/orders
+  Pay with M-Pesa ───────────▶ POST /api/orders/{id}/pay ──── STK push ───────────────────▶ prompt on the phone
+  live status ◀── SSE ──────── GET  /api/orders/{id}/events                                  customer enters PIN
+                               POST /api/mpesa/{token}/stk-callback ◀──────────── result ───┘
+                                 1. save the raw callback once (inbox) and queue a job, reply 200 in ~100 ms
+                                                                     2. lock message, request, order;
+                                                                        mark paid / failed / needs review
+  Check status ──────────────▶ POST /api/orders/{id}/check ── stkQuery ───────────────────▶ "what happened?"
+```
+
+| Part | File |
+| --- | --- |
+| Send the prompt | `app/Payments/RequestPayment.php`, `Daraja.php` |
+| The callback address | `app/Payments/PublicUrl.php`: `MPESA_PUBLIC_URL` if set, otherwise asks the ngrok container |
+| Save each callback once | `app/Payments/SaveMessage.php` |
+| Turn a callback into a paid order | `app/Payments/ProcessMessage.php` (run by `app/Jobs/ProcessMpesaMessage.php`) |
+| The order as the page sees it | `app/Payments/OrderView.php` |
+| Live status | `OrderController::events` (server), `web/src/useOrderEvents.ts` (browser) |
+| Recover a lost callback | `app/Payments/CheckOrder.php` |
+| The page | `web/src/App.tsx`, `web/src/api.ts` |
+
+## Design decisions
+
+- **Inbox, then process.** The callback is stored as received and acknowledged at once; a worker does the business
+  logic. Safaricom never waits on our code, and a crash after saving loses nothing.
+- **Exactly once.** `createOrFirst` on the unique `checkout_request_id`, so a duplicate callback finds the existing row
+  and queues nothing. The message row and its job commit in one transaction (the queue is the database).
+- **Row locks in a fixed order** (message, request, order). Queues deliver at least once, and two different payments for
+  one order must not both mark it paid: the second goes to a person.
+- **A person reviews anything odd:** an unknown request, a different amount, or a second payment for a paid order.
+- **Fail before money moves.** No reachable callback address means no prompt is sent (`NoPublicUrl`, a 503).
+- **A lost callback is a normal case.** "Check status" asks Safaricom. Its answer has no receipt, so it may close a
+  payment as **failed** (through the same inbox) but never mark it paid; recording "paid" would block the real callback.
+  Only known final codes count: `4999` ("still under processing") and unknown codes are treated as still processing.
+- **SSE for live status,** with the button as a fallback. The stream sends the current state at once, then only changes,
+  and ends on a final state or after 2 minutes; the page closes it on a final state so the browser doesn't reconnect.
+- **Callbacks carry a secret in the path,** because Daraja does not sign them.
+
+## Next steps
+
+- Postgres `LISTEN/NOTIFY` (or Laravel broadcasting) so the stream wakes on change instead of checking every second.
+- A scheduled job that runs the "Check status" logic for payments waiting more than a few minutes, and Daraja's
+  Transaction Status API to fetch the receipt when Safaricom confirms a payment whose callback never came.
+- PHP-FPM or Octane behind nginx instead of `artisan serve`, and a production image that copies the code in.
 
 ## Testing callbacks for real
 
@@ -40,8 +92,9 @@ api ── GET ngrok:4040/api/tunnels ──▶ "https://<your-domain>.ngrok-fre
 ### Steps
 
 1. Start everything, tunnel included: `docker compose --profile tunnel up -d`
-2. Send a prompt: `docker compose exec api php artisan mpesa:pay 07XXXXXXXX 1` (KES 1). With your own number the prompt
-   appears on your phone; the sandbox test number `0708374149` has no phone behind it.
+2. Pay from the page at http://localhost:5173, or from the terminal:
+   `docker compose exec api php artisan mpesa:pay 07XXXXXXXX 1` (KES 1). With your own number the prompt appears on
+   your phone; the sandbox test number `0708374149` has no phone behind it.
 3. Watch the callback arrive at [http://127.0.0.1:4040](http://127.0.0.1:4040) (ngrok's request inspector), then check the order:
    `docker compose exec db psql -U malipo -c "select reference, status from orders order by id desc limit 3;"`
 
