@@ -22,16 +22,54 @@ Postgres is also published on `localhost:5432` (user and password `malipo`) for 
 
 ## How it works
 
-```text
-Browser (React)                 api (Laravel)                       worker                 Safaricom
-  Create order ──────────────▶ POST /api/orders
-  Pay with M-Pesa ───────────▶ POST /api/orders/{id}/pay ──── STK push ───────────────────▶ prompt on the phone
-  live status ◀── SSE ──────── GET  /api/orders/{id}/events                                  customer enters PIN
-                               POST /api/mpesa/{token}/stk-callback ◀──────────── result ───┘
-                                 1. save the raw callback once (inbox) and queue a job, reply 200 in ~100 ms
-                                                                     2. lock message, request, order;
-                                                                        mark paid / failed / needs review
-  Check status ──────────────▶ POST /api/orders/{id}/check ── stkQuery ───────────────────▶ "what happened?"
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant W as Page (React)
+    participant A as API (Laravel)
+    participant DB as Postgres
+    participant Q as Worker
+    participant S as Safaricom (Daraja)
+
+    C->>W: Create order, enter phone, tap Pay
+    W->>A: POST /api/orders/{id}/pay
+    A->>S: STK push (callback URL = public address + secret path)
+    S-->>A: CheckoutRequestID
+    A->>DB: save payment request (waiting)
+    W->>A: GET /api/orders/{id}/events (SSE stays open)
+    S->>C: PIN prompt on the phone
+    C->>S: enters PIN
+    S->>A: POST /api/mpesa/{token}/stk-callback
+    A->>DB: save raw callback once + queue job (one transaction)
+    A-->>S: 200 Accepted (about 100 ms)
+    Q->>DB: lock message, request, order
+    Q->>DB: mark paid, failed or needs review
+    A-->>W: SSE status event: paid, receipt
+    W-->>C: "Paid, receipt ULH3..."
+```
+
+**When the callback never comes,** the "Check status" button asks Safaricom and feeds a definite failure into the same
+inbox; a "paid" answer is shown but not recorded, because it has no receipt:
+
+```mermaid
+sequenceDiagram
+    participant W as Page
+    participant A as API
+    participant S as Safaricom
+    W->>A: POST /api/orders/{id}/check
+    A->>S: stkQuery(CheckoutRequestID)
+    alt still processing (no ResultCode, 4999, or unknown)
+        S-->>A: ResultCode 4999
+        A-->>W: processing (nothing recorded)
+    else paid
+        S-->>A: ResultCode 0 (no receipt)
+        A-->>W: confirmed, waiting for the receipt
+    else cancelled, timed out, wrong PIN
+        S-->>A: ResultCode 1032
+        A->>A: failed callback into the inbox (SaveMessage)
+        A-->>W: failed
+    end
 ```
 
 | Part | File |
@@ -83,10 +121,15 @@ Safaricom sends the payment result to a public HTTPS address, so a laptop needs 
 `compose.yaml` opens one to the API, and the app asks ngrok for the tunnel's address each time it starts a payment
 (`app/Payments/PublicUrl.php`), so no address is ever copied by hand.
 
-```text
-Safaricom ──HTTPS──▶ ngrok's servers ══ tunnel (opened outbound) ══▶ ngrok container ──▶ api:8000
-api ── GET ngrok:4040/api/tunnels ──▶ "https://<your-domain>.ngrok-free.dev"   (used as the callback base)
+```mermaid
+flowchart LR
+    S["Safaricom"] -- HTTPS --> E["ngrok servers<br/>your-name.ngrok-free.dev"]
+    E == "tunnel, opened outbound<br/>by the agent" ==> N["ngrok container"]
+    N --> A["api:8000"]
+    A -- "GET ngrok:4040/api/tunnels" --> N
 ```
+
+The app reads the tunnel's address from ngrok's local API and uses it as the base of the callback URL.
 
 ### What you need
 
