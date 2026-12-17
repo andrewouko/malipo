@@ -62,12 +62,20 @@ Browser (React)                 api (Laravel)                       worker      
   and ends on a final state or after 2 minutes; the page closes it on a final state so the browser doesn't reconnect.
 - **Callbacks carry a secret in the path,** because Daraja does not sign them.
 
-## Next steps
+## Roadmap
 
-- Postgres `LISTEN/NOTIFY` (or Laravel broadcasting) so the stream wakes on change instead of checking every second.
-- A scheduled job that runs the "Check status" logic for payments waiting more than a few minutes, and Daraja's
+- [ ] **A second backend in Python (FastAPI).** The same API contract (`web/src/api.ts`), the same Postgres tables
+  and the same tests, so the React page runs against either backend. Planned pieces: SQLAlchemy models with
+  `INSERT ... ON CONFLICT DO NOTHING` for the inbox, `SELECT ... FOR UPDATE` in the same lock order, a worker for the
+  queue, and SSE from an async generator.
+- [ ] **A public demo anyone can try.** Host it so the page and the callback address are reachable from anywhere,
+  without a laptop tunnel. Before opening it up: rate limits per IP and per phone number, a cap on the amount, and a
+  way to stop strangers sending payment prompts to numbers that aren't theirs (for example, a sign-in or a
+  one-time code before the first prompt to a new number).
+- [ ] Postgres `LISTEN/NOTIFY` (or Laravel broadcasting) so the stream wakes on change instead of checking every second.
+- [ ] A scheduled job that runs the "Check status" logic for payments waiting more than a few minutes, and Daraja's
   Transaction Status API to fetch the receipt when Safaricom confirms a payment whose callback never came.
-- PHP-FPM or Octane behind nginx instead of `artisan serve`, and a production image that copies the code in.
+- [ ] PHP-FPM or Octane behind nginx instead of `artisan serve`, and a production image that copies the code in.
 
 ## Testing callbacks for real
 
