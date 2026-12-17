@@ -7,8 +7,8 @@ exactly once, even when Safaricom sends the same callback twice or never sends i
 | --- | --- | --- |
 | API (backend) | [`laravel/`](laravel/README.md) | Laravel 13, PHP 8.4. A FastAPI backend with the same contract is on the [roadmap](#roadmap) |
 | Page (frontend) | [`web/`](web/README.md) | React 19, TypeScript, TanStack Query, Tailwind, Vite |
-| Database | `docker/` | PostgreSQL 17 |
-| Everything together | `compose.yaml` | Docker Compose; ngrok for real callbacks |
+| Database | `compose.yaml` (`db`) | PostgreSQL 17 |
+| Everything together | `compose.yaml`, `docker/` | Docker Compose; ngrok for real callbacks |
 
 This README describes the system: what it does, the rules it follows and the API every backend provides. Each folder's
 README covers how that part is built.
