@@ -102,6 +102,8 @@ sequenceDiagram
 
 ## Roadmap
 
+For the whole project. Backend-specific items are in [`laravel/README.md`](laravel/README.md).
+
 - [ ] **A second backend in Python (FastAPI).** The same API contract (`web/src/api.ts`), the same Postgres tables
   and the same tests, so the React page runs against either backend. Planned pieces: SQLAlchemy models with
   `INSERT ... ON CONFLICT DO NOTHING` for the inbox, `SELECT ... FOR UPDATE` in the same lock order, a worker for the
@@ -110,10 +112,10 @@ sequenceDiagram
   without a laptop tunnel. Before opening it up: rate limits per IP and per phone number, a cap on the amount, and a
   way to stop strangers sending payment prompts to numbers that aren't theirs (for example, a sign-in or a
   one-time code before the first prompt to a new number).
-- [ ] Postgres `LISTEN/NOTIFY` (or Laravel broadcasting) so the stream wakes on change instead of checking every second.
-- [ ] A scheduled job that runs the "Check status" logic for payments waiting more than a few minutes, and Daraja's
-  Transaction Status API to fetch the receipt when Safaricom confirms a payment whose callback never came.
-- [ ] PHP-FPM or Octane behind nginx instead of `artisan serve`, and a production image that copies the code in.
+- [ ] **Recover lost callbacks automatically:** run the "Check status" logic for payments waiting more than a few
+  minutes, and fetch the receipt with Daraja's Transaction Status API when Safaricom confirms a payment whose callback
+  never came.
+- [ ] **Push-based status:** wake the stream when a payment changes instead of checking once a second.
 
 ## Testing callbacks for real
 
